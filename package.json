@@ -1,0 +1,38 @@
+{
+  "name": "winwize",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@stripe/react-stripe-js": "4.0.2",
+    "@supabase/supabase-js": "2.57.4",
+    "@tanstack/react-query": "^5.87.4",
+    "firebase": "12.0.0",
+    "font-awesome": "^4.7.0",
+    "html2canvas": "^1.4.1",
+    "i18next": "25.4.1",
+    "i18next-browser-languagedetector": "^8.2.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-i18next": "^15.6.0",
+    "react-router-dom": "^7.6.3",
+    "recharts": "3.2.0",
+    "supabase": "^2.39.5",
+    "url": "^0.11.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.2.48",
+    "@types/react-dom": "^18.2.19",
+    "@vitejs/plugin-react": "^5.1.2",
+    "autoprefixer": "^10.4.17",
+    "postcss": "^8.4.35",
+    "tailwindcss": "^3.4.1",
+    "typescript": "^5.4.5",
+    "vite": "^5.2.11"
+  }
+}

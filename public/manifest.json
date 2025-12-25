@@ -1,0 +1,39 @@
+{
+  "name": "Winwize - Play, Win, Earn Real Money",
+  "short_name": "Winwize",
+  "description": "Nigeria's #1 trivia game platform. Play tournaments, win real money, and compete with players nationwide!",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#2562EA",
+  "theme_color": "#2562EA",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "https://readdy.ai/api/search-image?query=Modern%20minimalist%20app%20icon%20featuring%20a%20bold%20golden%20trophy%20with%20sparkles%20and%20stars%20on%20a%20vibrant%20blue%20gradient%20background%20%232562EA%20to%20%233B82F6%20clean%20flat%20design%20professional%20gaming%20aesthetic%20centered%20composition%20high%20contrast%20mobile%20app%20icon%20style&width=192&height=192&seq=winwize-pwa-icon-192&orientation=squarish",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "https://readdy.ai/api/search-image?query=Modern%20minimalist%20app%20icon%20featuring%20a%20bold%20golden%20trophy%20with%20sparkles%20and%20stars%20on%20a%20vibrant%20blue%20gradient%20background%20%232562EA%20to%20%233B82F6%20clean%20flat%20design%20professional%20gaming%20aesthetic%20centered%20composition%20high%20contrast%20mobile%20app%20icon%20style&width=512&height=512&seq=winwize-pwa-icon-512&orientation=squarish",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "categories": ["games", "entertainment", "education"],
+  "screenshots": [
+    {
+      "src": "https://readdy.ai/api/search-image?query=Mobile%20game%20screenshot%20showing%20trivia%20tournament%20interface%20with%20multiple%20choice%20questions%20timer%20countdown%20score%20display%20vibrant%20blue%20theme%20%232562EA%20modern%20UI%20clean%20design%20Nigerian%20trivia%20game%20professional%20mobile%20gaming%20interface&width=540&height=720&seq=winwize-screenshot-1&orientation=portrait",
+      "sizes": "540x720",
+      "type": "image/png",
+      "form_factor": "narrow"
+    },
+    {
+      "src": "https://readdy.ai/api/search-image?query=Mobile%20game%20leaderboard%20screen%20showing%20player%20rankings%20prize%20money%20winner%20podium%20golden%20trophies%20blue%20gradient%20background%20%232562EA%20modern%20gaming%20UI%20Nigerian%20currency%20symbols%20professional%20esports%20aesthetic&width=540&height=720&seq=winwize-screenshot-2&orientation=portrait",
+      "sizes": "540x720",
+      "type": "image/png",
+      "form_factor": "narrow"
+    }
+  ]
+}

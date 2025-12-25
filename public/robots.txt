@@ -1,0 +1,27 @@
+User-agent: *
+Allow: /
+Allow: /about
+Allow: /how-it-works
+Allow: /faq
+Allow: /contact
+Allow: /leaderboard
+Allow: /terms
+Allow: /privacy
+Disallow: /login
+Disallow: /signup
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /wallet
+Disallow: /profile
+Disallow: /kyc
+Disallow: /notifications
+Disallow: /lifelines
+Disallow: /onboarding
+Disallow: /email-verified
+Disallow: /categories
+Disallow: /quiz
+Disallow: /word-puzzle
+Disallow: /pattern-master
+Disallow: /install-guide
+
+Sitemap: https://example.com/sitemap.xml
