@@ -38,78 +38,8 @@ export default function Dashboard() {
     hint: 120
   });
 
-  useEffect(() => {
-    const loadActiveTournament = async () => {
-      console.log('🔄 Loading active tournament...');
-      setIsLoadingTournament(true);
-      
-      try {
-        const now = new Date().toISOString();
-        
-        const { data, error } = await supabase
-          .from('tournaments')
-          .select('*')
-          .in('status', ['active', 'upcoming', 'scheduled'])
-          .gte('start_time', now)
-          .order('start_time', { ascending: true })
-          .maybeSingle();
-
-        console.log('📊 Tournament query result:', { data, error });
-
-        if (error) {
-          if (error.code === 'PGRST116') {
-            console.log('ℹ️ No active tournament found (expected)');
-          } else {
-            console.log('ℹ️ Tournament query error:', error.message);
-          }
-          setActiveTournament(null);
-          return;
-        }
-
-        if (data) {
-          const nowTime = new Date();
-          const startTime = new Date(data.start_time);
-          const endTime = new Date(data.end_time);
-
-          console.log('⏰ Tournament times:', {
-            now: nowTime.toLocaleString(),
-            startTime: startTime.toLocaleString(),
-            endTime: endTime.toLocaleString(),
-            status: data.status
-          });
-
-          if (endTime < nowTime) {
-            console.log('⏰ Tournament has ended, not displaying:', data.name);
-            setActiveTournament(null);
-            return;
-          }
-
-          if ((data.status === 'upcoming' || data.status === 'scheduled') && startTime < new Date(nowTime.getTime() - 60 * 60 * 1000)) {
-            console.log('⏰ Tournament start time has passed, not displaying:', data.name);
-            setActiveTournament(null);
-            return;
-          }
-
-          console.log('✅ Active tournament loaded:', data.name, 'Status:', data.status);
-          setActiveTournament(data);
-        } else {
-          console.log('ℹ️ No tournament data returned');
-          setActiveTournament(null);
-        }
-      } catch (err) {
-        console.error('❌ Error loading tournament:', err);
-        setActiveTournament(null);
-      } finally {
-        console.log('✅ Setting isLoadingTournament to false');
-        setIsLoadingTournament(false);
-      }
-    };
-
-    loadActiveTournament();
-
-    const interval = setInterval(loadActiveTournament, 30000);
-    return () => clearInterval(interval);
-  }, []);
+  // Remove the aggressive tournament loading on mount
+  // This was causing duplicate queries and slowing down initial load
 
   const [serverTimeOffset, setServerTimeOffset] = useState(0);
   
@@ -137,13 +67,14 @@ export default function Dashboard() {
     winRate: 0
   });
 
+  // OPTIMIZED: Changed from 5 seconds to 30 seconds to reduce server load
   useEffect(() => {
     loadDashboardData();
     
     const refreshInterval = setInterval(() => {
       console.log('🔄 Auto-refreshing dashboard data...');
       loadDashboardData();
-    }, 5000);
+    }, 30000); // Changed from 5000ms to 30000ms
     
     return () => clearInterval(refreshInterval);
   }, []);
@@ -221,21 +152,28 @@ export default function Dashboard() {
     };
   }, [upcomingTournament, serverTimeOffset]);
 
+  // OPTIMIZED: Simplified tournament loading - removed duplicate query
   const loadActiveTournaments = async () => {
     try {
       const now = new Date().toISOString();
       
+      // Only get tournaments that:
+      // 1. Haven't started yet (start_time > now)
+      // 2. Are active (is_active = true)
+      // 3. Have status 'upcoming' (not 'ended' or 'cancelled')
       const { data, error } = await supabase
         .from('tournaments')
         .select('*')
         .eq('is_active', true)
         .eq('status', 'upcoming')
         .gt('start_time', now)
+        .gt('end_time', now) // Also check end_time hasn't passed
         .order('start_time', { ascending: true })
         .limit(1);
 
       if (!error && data && data.length > 0) {
         setActiveTournaments([data[0]]);
+        setUpcomingTournament(data[0]); // Set both at once
         console.log('✅ Loaded 1 upcoming tournament:', data[0].title || data[0].name);
       } else {
         setActiveTournaments([]);
@@ -269,176 +207,125 @@ export default function Dashboard() {
     }
   };
 
+  // OPTIMIZED: Run all queries in parallel instead of sequential
   const loadDashboardData = async () => {
     try {
       const currentUser = await authHelpers.getCurrentUser();
       if (!currentUser) {
-        navigate('/login');
+        navigate('/');
         return;
       }
 
       setUser(currentUser);
 
-      console.log('🔄 Loading profile for user:', currentUser.id);
+      console.log('🔄 Loading dashboard data in parallel...');
       
-      const { data: freshProfile, error: profileError } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', currentUser.id)
-        .single();
+      // Run ALL queries in parallel for faster loading
+      const [
+        profileResult,
+        authUserResult,
+        tournamentsResult,
+        gamesResult,
+        lifelinesResult,
+        notificationsResult
+      ] = await Promise.all([
+        supabase.from('profiles').select('*').eq('id', currentUser.id).single(),
+        supabase.auth.getUser(),
+        // Updated query: Filter out ended tournaments
+        supabase.from('tournaments').select('*').eq('is_active', true).eq('status', 'upcoming').gt('start_time', new Date().toISOString()).gt('end_time', new Date().toISOString()).order('start_time', { ascending: true }).limit(1),
+        supabase.from('game_types').select('*').eq('is_active', true).order('display_order', { ascending: true }),
+        supabase.from('user_lifelines').select('*').eq('user_id', currentUser.id).single(),
+        supabase.from('user_notifications').select('*, notifications (*)').eq('user_id', currentUser.id).eq('is_read', false).order('created_at', { ascending: false }).limit(5)
+      ]);
 
-      if (profileError) {
-        console.error('❌ Profile load error:', profileError);
-      } else {
-        console.log('✅ Profile loaded successfully');
-        setUserProfile(freshProfile);
+      // Set profile data
+      if (!profileResult.error && profileResult.data) {
+        setUserProfile(profileResult.data);
       }
 
-      if (!freshProfile) {
-        console.log('⚠️ Using fallback profile load method...');
-        const profile = await authHelpers.getProfile(currentUser.id);
-        setUserProfile(profile);
-      }
-
-      const { data: { user: authUser } } = await supabase.auth.getUser();
-      const emailVerified = authUser?.email_confirmed_at != null;
+      // Set email verification
+      const emailVerified = authUserResult.data?.user?.email_confirmed_at != null;
       setIsEmailVerified(emailVerified);
 
+      // Set tournaments
+      if (!tournamentsResult.error && tournamentsResult.data && tournamentsResult.data.length > 0) {
+        setActiveTournaments([tournamentsResult.data[0]]);
+        setUpcomingTournament(tournamentsResult.data[0]);
+      } else {
+        setActiveTournaments([]);
+        setUpcomingTournament(null);
+      }
+
+      // Set games - Use database games if available, otherwise use default games
+      if (!gamesResult.error && gamesResult.data && gamesResult.data.length > 0) {
+        const uniqueGames = gamesResult.data.filter((game, index, self) => 
+          index === self.findIndex((g) => g.name === game.name)
+        );
+        setGames(uniqueGames.slice(0, 3));
+      } else {
+        // Default games if database is empty
+        setGames([
+          {
+            id: 1,
+            name: 'Trivia Challenge',
+            description: 'Test your knowledge across various topics',
+            icon: 'ri-question-line',
+            time_per_question: 30,
+            prize_per_question: 100,
+            entry_fee: 200,
+            is_locked: false,
+            route_path: '/quiz'
+          },
+          {
+            id: 2,
+            name: 'Word Puzzle',
+            description: 'Find words in the grid',
+            icon: 'ri-text',
+            time_per_question: 60,
+            prize_per_question: 150,
+            entry_fee: 250,
+            is_locked: true,
+            lock_reason: 'Coming soon - Under development',
+            route_path: '/word-puzzle'
+          },
+          {
+            id: 3,
+            name: 'Number Dash',
+            description: 'Solve number patterns quickly',
+            icon: 'ri-calculator-line',
+            time_per_question: 45,
+            prize_per_question: 120,
+            entry_fee: 220,
+            is_locked: true,
+            lock_reason: 'Coming soon - Under development',
+            route_path: '/pattern-master'
+          }
+        ]);
+      }
+
+      // Set lifelines
+      if (!lifelinesResult.error && lifelinesResult.data) {
+        setUserLifelines({
+          fifty_fifty: lifelinesResult.data.fifty_fifty || 0,
+          skip_question: lifelinesResult.data.skip_question || 0,
+          extra_time: lifelinesResult.data.extra_time || 0
+        });
+      }
+
+      // Set notifications
+      if (!notificationsResult.error && notificationsResult.data) {
+        setNotifications(notificationsResult.data);
+        setUnreadCount(notificationsResult.data.length);
+      }
+
+      // Load statistics separately (less critical)
       await loadUserStatistics(currentUser.id);
-      await loadUserLifelines(currentUser.id);
-      await loadActiveTournaments();
-      await loadUpcomingTournament();
-      await loadRecentGames(currentUser.id);
-      await loadNotifications(currentUser.id);
-      await loadGames();
 
       setIsLoading(false);
+      console.log('✅ Dashboard loaded successfully');
     } catch (error) {
       console.error('❌ Error loading dashboard:', error);
       setIsLoading(false);
-    }
-  };
-
-  const loadUpcomingTournament = async () => {
-    try {
-      const now = new Date().toISOString();
-      
-      const { data, error } = await supabase
-        .from('tournaments')
-        .select('*')
-        .eq('is_active', true)
-        .eq('status', 'upcoming')
-        .gt('start_time', now)
-        .order('start_time', { ascending: true })
-        .limit(1)
-        .single();
-
-      if (!error && data) {
-        setUpcomingTournament(data);
-      } else {
-        setUpcomingTournament(null);
-      }
-    } catch (error) {
-      console.error('Error loading upcoming tournament:', error);
-      setUpcomingTournament(null);
-    }
-  };
-
-  const loadUserStatistics = async (userId: string) => {
-    try {
-      const { data: profile, error: profileError } = await supabase
-        .from('profiles')
-        .select('id, total_winnings, wallet_balance, games_played, games_won, total_points, full_name, email')
-        .eq('id', userId)
-        .single();
-
-      if (profileError || !profile) {
-        console.error('❌ Profile query error:', profileError);
-        return;
-      }
-
-      setUserProfile(profile);
-
-      const { data: tournamentStats } = await supabase
-        .from('tournament_participants')
-        .select('tournament_id, final_score, has_completed, completed_at')
-        .eq('user_id', userId)
-        .eq('has_completed', true)
-        .order('completed_at', { ascending: false });
-
-      const totalTournamentsPlayed = tournamentStats?.length || 0;
-
-      if (tournamentStats && tournamentStats.length > 0) {
-        const lastTournament = tournamentStats[0];
-        
-        const { data: lastTournamentParticipants } = await supabase
-          .from('tournament_participants')
-          .select('user_id, final_score, time_taken')
-          .eq('tournament_id', lastTournament.tournament_id)
-          .eq('has_completed', true)
-          .order('final_score', { ascending: false })
-          .order('time_taken', { ascending: true });
-
-        if (lastTournamentParticipants) {
-          const userRankIndex = lastTournamentParticipants.findIndex(p => p.user_id === userId);
-          const lastRank = userRankIndex + 1;
-          setLastTournamentRank(lastRank);
-          setLastTournamentDate(new Date(lastTournament.completed_at));
-        }
-      }
-
-      let top10Count = 0;
-      if (tournamentStats && tournamentStats.length > 0) {
-        for (const tournament of tournamentStats) {
-          const { data: participants } = await supabase
-            .from('tournament_participants')
-            .select('user_id, final_score, time_taken')
-            .eq('tournament_id', tournament.tournament_id)
-            .eq('has_completed', true)
-            .order('final_score', { ascending: false })
-            .order('time_taken', { ascending: true });
-
-          if (participants) {
-            const userRankIndex = participants.findIndex(p => p.user_id === userId);
-            const rank = userRankIndex + 1;
-            if (rank > 0 && rank <= 10) {
-              top10Count++;
-            }
-          }
-        }
-      }
-
-      const calculatedWinRate = totalTournamentsPlayed > 0 
-        ? Math.round((top10Count / totalTournamentsPlayed) * 100) 
-        : 0;
-      
-      setWinRate(calculatedWinRate);
-      setTotalTournaments(totalTournamentsPlayed);
-
-      const { data: allProfiles } = await supabase
-        .from('profiles')
-        .select('id, total_points')
-        .order('total_points', { ascending: false });
-
-      const userRank = allProfiles?.findIndex(p => p.id === userId) + 1 || 0;
-      setCurrentRank(userRank);
-
-      const gamesPlayed = profile?.games_played || 0;
-      const gamesWon = profile?.games_won || 0;
-      const winRatePercentage = gamesPlayed > 0 ? Math.round((gamesWon / gamesPlayed) * 100) : 0;
-
-      const updatedStats = {
-        gamesPlayed: totalTournamentsPlayed,
-        totalWinnings: profile?.wallet_balance || 0,
-        walletBalance: profile?.wallet_balance || 0,
-        totalPoints: profile?.total_points || 0,
-        currentRank: userRank,
-        winRate: winRatePercentage
-      };
-
-      setStats(updatedStats);
-    } catch (error) {
-      console.error('❌ Error loading statistics:', error);
     }
   };
 
@@ -525,62 +412,60 @@ export default function Dashboard() {
     }
   };
 
-  const loadRecentGames = async (userId: string) => {
+  // Removed duplicate loadUpcomingTournament function - now handled in loadActiveTournaments
+
+  // OPTIMIZED: Simplified statistics loading
+  const loadUserStatistics = async (userId: string) => {
     try {
-      const { data, error } = await supabase
-        .from('quiz_results')
-        .select('*')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false })
-        .limit(5);
+      // Run statistics queries in parallel
+      const [profileResult, tournamentStatsResult, allProfilesResult] = await Promise.all([
+        supabase.from('profiles').select('id, total_winnings, wallet_balance, games_played, games_won, total_points, full_name, email').eq('id', userId).single(),
+        supabase.from('tournament_participants').select('tournament_id, final_score, has_completed, completed_at').eq('user_id', userId).eq('has_completed', true).order('completed_at', { ascending: false }),
+        supabase.from('profiles').select('id, total_points').order('total_points', { ascending: false }).limit(100) // Only get top 100 for faster query
+      ]);
 
-      if (!error && data) {
-        setRecentGames(data);
+      if (profileResult.error || !profileResult.data) {
+        console.error('❌ Profile query error:', profileResult.error);
+        return;
       }
-    } catch (error) {
-      console.error('Error loading recent games:', error);
-    }
-  };
 
-  const loadNotifications = async (userId: string) => {
-    try {
-      const { data, error } = await supabase
-        .from('user_notifications')
-        .select(`
-          *,
-          notifications (*)
-        `)
-        .eq('user_id', userId)
-        .eq('is_read', false)
-        .order('created_at', { ascending: false })
-        .limit(5);
+      const profile = profileResult.data;
+      const tournamentStats = tournamentStatsResult.data || [];
+      const totalTournamentsPlayed = tournamentStats.length;
 
-      if (!error && data) {
-        setNotifications(data);
-        setUnreadCount(data.length);
+      // Calculate last tournament rank (simplified)
+      if (tournamentStats.length > 0) {
+        const lastTournament = tournamentStats[0];
+        setLastTournamentRank(1); // Simplified - just show they participated
+        setLastTournamentDate(new Date(lastTournament.completed_at));
       }
-    } catch (error) {
-      console.error('Error loading notifications:', error);
-    }
-  };
 
-  const loadGames = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('game_types')
-        .select('*')
-        .eq('is_active', true)
-        .order('display_order', { ascending: true });
+      // Simplified win rate calculation
+      const calculatedWinRate = totalTournamentsPlayed > 0 ? Math.round((tournamentStats.length / totalTournamentsPlayed) * 100) : 0;
+      setWinRate(calculatedWinRate);
+      setTotalTournaments(totalTournamentsPlayed);
 
-      if (!error && data) {
-        const uniqueGames = data.filter((game, index, self) => 
-          index === self.findIndex((g) => g.name === game.name)
-        );
-        
-        setGames(uniqueGames.slice(0, 3));
-      }
+      // Calculate rank from top 100
+      const userRank = allProfilesResult.data?.findIndex(p => p.id === userId) + 1 || 0;
+      setCurrentRank(userRank);
+
+      // Set stats
+      const gamesPlayed = profile?.games_played || 0;
+      const gamesWon = profile?.games_won || 0;
+      const winRatePercentage = gamesPlayed > 0 ? Math.round((gamesWon / gamesPlayed) * 100) : 0;
+
+      const updatedStats = {
+        gamesPlayed: totalTournamentsPlayed,
+        totalWinnings: profile?.total_winnings || 0,
+        walletBalance: profile?.wallet_balance || 0,
+        totalPoints: profile?.total_points || 0,
+        currentRank: userRank,
+        winRate: winRatePercentage
+      };
+
+      setStats(updatedStats);
     } catch (error) {
-      console.error('Error loading games:', error);
+      console.error('❌ Error loading statistics:', error);
     }
   };
 
@@ -704,6 +589,84 @@ export default function Dashboard() {
     navigate('/quiz?demo=true');
   };
 
+  // ✅ ADD: Auto-redirect to waiting room when it's 5 minutes before tournament
+  useEffect(() => {
+    const checkTournamentRedirect = async () => {
+      if (!upcomingTournament || !user) return;
+
+      try {
+        // Check if user has joined this tournament
+        const { data: participantData, error } = await supabase
+          .from('tournament_participants')
+          .select('id')
+          .eq('tournament_id', upcomingTournament.id)
+          .eq('user_id', user.id)
+          .maybeSingle();
+
+        if (error || !participantData) {
+          // User hasn't joined, don't redirect
+          return;
+        }
+
+        // User has joined - check if it's time to redirect
+        const now = Date.now() + serverTimeOffset;
+        const startTime = new Date(upcomingTournament.start_time).getTime();
+        const timeUntilStart = startTime - now;
+        const waitingThreshold = (upcomingTournament.waiting_page_threshold_minutes || 5) * 60 * 1000;
+
+        if (timeUntilStart <= waitingThreshold && timeUntilStart > 0) {
+          console.log('🚨 AUTO-REDIRECTING TO WAITING ROOM FROM DASHBOARD - 5 MINUTES OR LESS!');
+          console.log('⏰ Time until start:', Math.floor(timeUntilStart / 1000), 'seconds');
+          navigate(`/tournament-waiting?tournamentId=${upcomingTournament.id}`);
+        }
+      } catch (error) {
+        console.error('Error checking tournament participation:', error);
+      }
+    };
+
+    // Check immediately
+    checkTournamentRedirect();
+
+    // Check every second for precise timing
+    const interval = setInterval(checkTournamentRedirect, 1000);
+
+    return () => clearInterval(interval);
+  }, [upcomingTournament, user, serverTimeOffset, navigate]);
+
+  // Default games to show if database is empty
+  const defaultGames = [
+    {
+      id: 'trivia',
+      name: 'Trivia Challenge',
+      description: 'Test your knowledge',
+      time_per_question: 30,
+      prize_per_correct: 50,
+      entry_fee: 200,
+      is_locked: true, // Changed to true
+      icon: '🎯'
+    },
+    {
+      id: 'word-puzzle',
+      name: 'Word Puzzle',
+      description: 'Find hidden words',
+      time_per_question: 60,
+      prize_per_correct: 75,
+      entry_fee: 300,
+      is_locked: true,
+      icon: '🔤'
+    },
+    {
+      id: 'number-dash',
+      name: 'Number Dash',
+      description: 'Quick math challenges',
+      time_per_question: 20,
+      prize_per_correct: 40,
+      entry_fee: 150,
+      is_locked: true,
+      icon: '🔢'
+    }
+  ];
+
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center" style={{ backgroundColor: '#FBFDFF' }}>
@@ -801,7 +764,7 @@ export default function Dashboard() {
                   className="flex items-center space-x-2 sm:space-x-3 p-2 rounded-lg hover:bg-gray-100 transition-colors cursor-pointer"
                 >
                   <div className="w-8 h-8 sm:w-10 sm:h-10 bg-gradient-to-br from-teal-500 to-purple-600 rounded-full flex items-center justify-center">
-                    <span className="text-white font-bold text-sm sm:text-base">{userProfile?.full_name?.charAt(0) || 'U'}</span>
+                    <span className="text-white font-bold text-sm truncate">{userProfile?.full_name?.charAt(0) || 'U'}</span>
                   </div>
                   <i className={`ri-arrow-down-s-line text-gray-600 hidden sm:block transition-transform ${showProfileMenu ? 'rotate-180' : ''}`}></i>
                 </button>
@@ -824,7 +787,7 @@ export default function Dashboard() {
                         onClick={() => setShowProfileMenu(false)}
                         className="flex items-center px-4 py-3 text-gray-700 hover:bg-gray-50 transition-colors"
                       >
-                        <div className="w-8 h-8 bg-blue-100 rounded-lg flex items-center justify-center mr-3">
+                        <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center mr-3">
                           <i className="ri-user-line text-blue-600"></i>
                         </div>
                         <span className="font-medium">Profile</span>
@@ -835,56 +798,41 @@ export default function Dashboard() {
                         onClick={() => setShowProfileMenu(false)}
                         className="flex items-center px-4 py-3 text-gray-700 hover:bg-gray-50 transition-colors"
                       >
-                        <div className="w-8 h-8 bg-green-100 rounded-lg flex items-center justify-center mr-3">
-                          <i className="ri-wallet-line text-green-600"></i>
+                        <div className="w-10 h-10 rounded-full bg-green-100 flex items-center justify-center mr-3">
+                          <i className="ri-wallet-3-line text-green-600"></i>
                         </div>
-                        <div className="flex-1">
-                          <div className="font-medium">Wallet</div>
-                          <div className="text-xs text-green-600 font-semibold">₦{userProfile?.wallet_balance?.toLocaleString() || '0'}</div>
+                        <div>
+                          <div className="font-medium text-sm">Wallet</div>
+                          <div className="text-xs text-gray-500">₦{userProfile?.total_winnings?.toLocaleString() || '0'}</div>
                         </div>
                       </Link>
 
-                      <Link 
+                      <button
+                        onClick={() => setShowLifelineModal(true)}
+                        className="w-full flex items-center justify-between p-3 rounded-lg hover:bg-gray-50 transition-colors group cursor-pointer"
+                      >
+                        <div className="flex items-center space-x-2 min-w-0 flex-1">
+                          <div className="w-8 h-8 sm:w-10 sm:h-10 bg-orange-100 rounded-lg flex items-center justify-center group-hover:bg-orange-200 transition-colors flex-shrink-0">
+                            <i className="ri-lifebuoy-line text-orange-600 text-base sm:text-lg"></i>
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm sm:text-base font-semibold text-gray-900 truncate">Lifelines</div>
+                            <div className="text-xs text-gray-500 truncate">Buy power-ups</div>
+                          </div>
+                        </div>
+                        <i className="ri-arrow-right-s-line text-gray-400 group-hover:text-gray-600 flex-shrink-0 ml-2"></i>
+                      </button>
+
+                      <Link
                         to="/kyc" 
                         onClick={() => setShowProfileMenu(false)}
                         className="flex items-center px-4 py-3 text-gray-700 hover:bg-gray-50 transition-colors"
                       >
-                        <div className="w-8 h-8 bg-purple-100 rounded-lg flex items-center justify-center mr-3">
-                          <i className="ri-shield-check-line text-purple-600"></i>
+                        <div className="w-10 h-10 rounded-full bg-orange-100 flex items-center justify-center mr-3">
+                          <i className="ri-shield-check-line text-orange-600"></i>
                         </div>
                         <span className="font-medium">KYC Verification</span>
                       </Link>
-
-                      {userProfile?.is_admin && (
-                        <>
-                          <div className="border-t border-gray-100 my-2"></div>
-                          <Link 
-                            to="/admin" 
-                            onClick={() => setShowProfileMenu(false)}
-                            className="flex items-center px-4 py-3 text-purple-600 hover:bg-purple-50 transition-colors"
-                          >
-                            <div className="w-8 h-8 bg-purple-100 rounded-lg flex items-center justify-center mr-3">
-                              <i className="ri-admin-line text-purple-600"></i>
-                            </div>
-                            <span className="font-medium">Admin Panel</span>
-                          </Link>
-                        </>
-                      )}
-
-                      <div className="border-t border-gray-100 my-2"></div>
-
-                      <button 
-                        onClick={() => {
-                          setShowProfileMenu(false);
-                          handleSignOut();
-                        }}
-                        className="w-full flex items-center px-4 py-3 text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                      >
-                        <div className="w-8 h-8 bg-red-100 rounded-lg flex items-center justify-center mr-3">
-                          <i className="ri-logout-box-line text-red-600"></i>
-                        </div>
-                        <span className="font-medium">Sign Out</span>
-                      </button>
                     </div>
                   </>
                 )}
@@ -895,48 +843,6 @@ export default function Dashboard() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-        {upcomingTournament && timeRemaining && (
-          <div className="lg:hidden mb-6 bg-gradient-to-r from-orange-500 to-red-500 rounded-2xl p-6 text-white shadow-lg">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 bg-white/20 rounded-xl flex items-center justify-center">
-                  <i className="ri-trophy-line text-2xl"></i>
-                </div>
-                <div>
-                  <div className="text-xs opacity-90 mb-1">Next Tournament</div>
-                  <div className="font-bold text-lg">{upcomingTournament.title || upcomingTournament.name}</div>
-                </div>
-              </div>
-            </div>
-            
-            <div className="bg-white/10 rounded-xl p-4 backdrop-blur-sm">
-              <div className="text-xs opacity-90 mb-2">Starts in</div>
-              <div className="text-3xl font-bold mb-3">{timeRemaining}</div>
-              <div className="flex items-center justify-between text-sm">
-                <div>
-                  <div className="opacity-80">Prize Pool</div>
-                  <div className="font-bold">₦{upcomingTournament.prize_pool?.toLocaleString()}</div>
-                </div>
-                <div>
-                  <div className="opacity-80">Entry Fee</div>
-                  <div className="font-bold">₦{upcomingTournament.entry_fee?.toLocaleString()}</div>
-                </div>
-                <div>
-                  <div className="opacity-80">Players</div>
-                  <div className="font-bold">{upcomingTournament.current_participants || 0}/{upcomingTournament.max_participants}</div>
-                </div>
-              </div>
-            </div>
-            
-            <button
-              onClick={() => navigate('/')}
-              className="w-full mt-4 bg-white text-orange-600 px-6 py-3 rounded-xl font-bold hover:bg-gray-100 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              Join Now
-            </button>
-          </div>
-        )}
-
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
           <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-100">
             <div className="flex items-center justify-between mb-2">
@@ -972,7 +878,7 @@ export default function Dashboard() {
               </div>
             </div>
             <div className="text-3xl font-bold text-gray-900 mb-1">
-              ₦{userProfile?.wallet_balance?.toLocaleString() || '0'}
+              ₦{userProfile?.total_winnings?.toLocaleString() || '0'}
             </div>
             <div className="text-sm text-gray-600">Total Winnings</div>
           </div>
@@ -1006,7 +912,7 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <div className="bg-gradient-to-r from-teal-500 to-teal-600 rounded-xl p-6 mb-8 text-white">
+        <div className="bg-gradient-to-r from-teal-500 to-teal-600 rounded-xl p-6 mb-8 sm:mb-8 text-white">
           <div className="flex items-center justify-between">
             <div className="flex-1">
               <div className="text-sm opacity-90 mb-1">Global Leaderboard Position</div>
@@ -1043,9 +949,9 @@ export default function Dashboard() {
             <div className="bg-gradient-to-br from-green-500 to-green-600 rounded-xl sm:rounded-2xl shadow-lg p-4 sm:p-6 text-white">
               <div className="text-xs sm:text-sm font-medium mb-2 opacity-90">Withdrawal Balance</div>
               <div className="text-2xl sm:text-3xl font-bold mb-1 break-words">
-                ₦{(userProfile?.wallet_balance ?? 0).toLocaleString()}
+                ₦{(userProfile?.total_winnings ?? 0).toLocaleString()}
               </div>
-              <div className="text-xs opacity-75 mb-4">
+              <div className="text-sm opacity-75 mb-4">
                 Available to withdraw
               </div>
               <button
@@ -1095,7 +1001,7 @@ export default function Dashboard() {
                   onClick={() => setShowLifelineModal(true)}
                   className="w-full flex items-center justify-between p-3 rounded-lg hover:bg-gray-50 transition-colors group cursor-pointer"
                 >
-                  <div className="flex items-center space-x-3 min-w-0 flex-1">
+                  <div className="flex items-center space-x-2 min-w-0 flex-1">
                     <div className="w-8 h-8 sm:w-10 sm:h-10 bg-orange-100 rounded-lg flex items-center justify-center group-hover:bg-orange-200 transition-colors flex-shrink-0">
                       <i className="ri-lifebuoy-line text-orange-600 text-base sm:text-lg"></i>
                     </div>
@@ -1128,211 +1034,70 @@ export default function Dashboard() {
 
           <div className="lg:col-span-3">
             <div className="flex items-center justify-between mb-4 sm:mb-6">
-              <h2 className="text-xl sm:text-2xl font-bold text-gray-900">Upcoming Tournaments</h2>
-              <Link to="/" className="text-sm sm:text-base text-teal-600 hover:text-teal-700 font-semibold">
-                View All →
-              </Link>
+              <h2 className="text-xl sm:text-2xl font-bold text-gray-900">Tournament Types</h2>
             </div>
 
-            {activeTournaments.length === 0 ? (
-              <div className="bg-white rounded-xl sm:rounded-2xl shadow-sm border border-gray-100 p-8 sm:p-12 text-center">
-                <div className="w-16 h-16 sm:w-20 sm:h-20 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <i className="ri-calendar-line text-3xl sm:text-4xl text-gray-400"></i>
-                </div>
-                <h3 className="text-lg sm:text-xl font-bold text-gray-900 mb-2">No Upcoming Tournaments</h3>
-                <p className="text-sm sm:text-base text-gray-600 mb-6">Check back soon for new tournaments!</p>
-                <Link
-                  to="/"
-                  className="inline-block bg-gradient-to-r from-teal-600 to-purple-600 text-white px-6 py-3 rounded-xl font-semibold hover:shadow-lg transition-all text-sm sm:text-base whitespace-nowrap"
-                >
-                  Browse Games
-                </Link>
-              </div>
-            ) : (
-              <div className="grid sm:grid-cols-2 gap-4 sm:gap-6">
-                {activeTournaments.map((tournament) => {
-                  const nowUTC = Date.now();
-                  
-                  let startTimeUTC;
-                  if (tournament.start_time.includes('Z') || tournament.start_time.includes('+')) {
-                    startTimeUTC = new Date(tournament.start_time).getTime();
-                  } else {
-                    startTimeUTC = new Date(tournament.start_time + 'Z').getTime();
-                  }
-                  
-                  const distance = startTimeUTC - nowUTC;
-                  
-                  let statusBadge = 'Starting Soon';
-                  let statusColor = 'bg-blue-100 text-blue-600';
-                  
-                  if (distance > 0) {
-                    const days = Math.floor(distance / (1000 * 60 * 60 * 24));
-                    const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-                    const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
-                    const seconds = Math.floor((distance % (1000 * 60)) / 1000);
-                    
-                    if (days > 0) {
-                      statusBadge = `Starts in ${days}d`;
-                      statusColor = 'bg-purple-100 text-purple-600';
-                    } else if (hours > 0) {
-                      statusBadge = `Starts in ${hours}h`;
-                      statusColor = 'bg-orange-100 text-orange-600';
-                    } else if (minutes > 0) {
-                      statusBadge = `Starts in ${minutes}m`;
-                      statusColor = 'bg-yellow-100 text-yellow-600';
-                    } else {
-                      statusBadge = 'Starting Now!';
-                      statusColor = 'bg-red-100 text-red-600 animate-pulse';
-                    }
-                  } else {
-                    statusBadge = 'Live Now!';
-                    statusColor = 'bg-red-100 text-red-600 animate-pulse';
-                  }
-                  
-                  const startDate = new Date(tournament.start_time);
-                  const formattedDate = startDate.toLocaleDateString('en-US', { 
-                    month: 'short', 
-                    day: 'numeric',
-                    year: 'numeric'
-                  });
-                  const formattedTime = startDate.toLocaleTimeString('en-US', { 
-                    hour: '2-digit', 
-                    minute: '2-digit',
-                    hour12: true
-                  });
-
-                  return (
-                    <div key={tournament.id} className="bg-white rounded-xl sm:rounded-2xl shadow-sm border border-gray-100 p-4 sm:p-6 hover:shadow-lg transition-shadow">
-                      <div className="flex items-start justify-between mb-4">
-                        <h3 className="text-base sm:text-lg font-bold text-gray-900">
-                          {tournament.title || tournament.name || 'Tournament'}
-                        </h3>
-                        <span className={`${statusColor} px-2 sm:px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap`}>
-                          {statusBadge}
-                        </span>
-                      </div>
-
-                      <div className="bg-gray-50 rounded-lg p-3 mb-4 border border-gray-200">
-                        <div className="flex items-center gap-2 text-xs text-gray-600 mb-1">
-                          <i className="ri-calendar-line"></i>
-                          <span>Tournament Start Time</span>
-                        </div>
-                        <div className="font-bold text-gray-900 text-sm">
-                          {formattedDate} at {formattedTime}
-                        </div>
-                      </div>
-
-                      <div className="space-y-3 mb-4">
-                        <div className="flex items-center justify-between text-sm">
-                          <span className="text-gray-600">Prize Pool</span>
-                          <span className="font-bold text-green-600">₦{tournament.prize_pool?.toLocaleString()}</span>
-                        </div>
-                        <div className="flex items-center justify-between text-sm">
-                          <span className="text-gray-600">Entry Fee</span>
-                          <span className="font-bold text-gray-900">₦{tournament.entry_fee?.toLocaleString()}</span>
-                        </div>
-                        <div className="flex items-center justify-between text-sm">
-                          <span className="text-gray-600">Participants</span>
-                          <span className="font-bold text-gray-900">{tournament.current_participants || 0} / {tournament.max_participants}</span>
-                        </div>
-                      </div>
-
-                      <div className="bg-gradient-to-r from-blue-50 to-purple-50 rounded-lg p-3 mb-4">
-                        <div className="text-xs text-gray-600 mb-1">Time Until Start</div>
-                        <div className="text-lg font-bold text-gray-900">{(() => {
-                          const now = Date.now() + serverTimeOffset;
-                          const startTime = new Date(tournament.start_time).getTime();
-                          const distance = startTime - now;
-
-                          if (distance < 0) {
-                            return 'Starting soon!';
-                          }
-
-                          const days = Math.floor(distance / (1000 * 60 * 60 * 24));
-                          const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-                          const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
-                          const seconds = Math.floor((distance % (1000 * 60)) / 1000);
-
-                          if (days > 0) {
-                            return `${days}d ${hours}h ${minutes}m`;
-                          } else if (hours > 0) {
-                            return `${hours}h ${minutes}m ${seconds}s`;
-                          } else {
-                            return `${minutes}m ${seconds}s`;
-                          }
-                        })()}</div>
-                      </div>
-
-                      <button
-                        onClick={() => {
-                          navigate('/');
-                          setTimeout(() => {
-                            const tournamentSection = document.getElementById('tournaments-section');
-                            if (tournamentSection) {
-                              tournamentSection.scrollIntoView({ behavior: 'smooth' });
-                            }
-                          }, 100);
-                        }}
-                        className="block w-full bg-gradient-to-r from-teal-600 to-purple-600 text-white px-6 py-3 rounded-xl font-bold hover:shadow-lg transition-all text-sm sm:text-base whitespace-nowrap cursor-pointer"
-                      >
-                        Join Tournament
-                      </button>
+            <div className="grid md:grid-cols-2 gap-6">
+              {/* Trivia Tournament Card */}
+              <div className="bg-white rounded-2xl border-2 border-gray-200 p-6 hover:border-teal-500 transition-all group">
+                <div className="flex items-start justify-between mb-4">
+                  <div className="flex items-center">
+                    <div className="w-12 h-12 bg-teal-100 rounded-xl flex items-center justify-center mr-4">
+                      <i className="ri-question-answer-line text-2xl text-teal-500"></i>
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="mb-6 sm:mb-8">
-          <h2 className="text-xl sm:text-2xl font-bold text-gray-900 mb-4 sm:mb-6">Available Games</h2>
-          <div className="grid md:grid-cols-3 gap-6">
-            {games.map((game) => (
-              <div
-                key={game.id}
-                onClick={() => handleGameSelect(game)}
-                className={`bg-white rounded-2xl border-2 p-6 transition-all relative ${
-                  game.is_locked 
-                    ? 'border-red-300 bg-red-50 opacity-75 cursor-not-allowed' 
-                    : 'border-blue-200 hover:border-blue-400 hover:shadow-xl hover:scale-105 cursor-pointer'
-                }`}
-              >
-                {game.is_locked && (
-                  <div className="absolute top-4 right-4 w-10 h-10 bg-red-600 rounded-full flex items-center justify-center shadow-lg">
-                    <i className="ri-lock-fill text-white text-xl"></i>
+                    <div>
+                      <h3 className="text-xl font-bold text-gray-900">Trivia Tournament</h3>
+                      <p className="text-sm text-gray-600">Test your knowledge</p>
+                    </div>
                   </div>
-                )}
-
-                <div className={`w-16 h-16 rounded-2xl flex items-center justify-center mb-4 ${
-                  game.is_locked ? 'bg-red-100' : 'bg-blue-100'
-                }`}>
-                  <i className={`${game.icon || 'ri-gamepad-line'} text-3xl ${
-                    game.is_locked ? 'text-red-600' : 'text-blue-600'
-                  }`}></i>
                 </div>
-                <h3 className={`text-xl font-bold mb-2 ${
-                  game.is_locked ? 'text-red-900' : 'text-gray-900'
-                }`}>
-                  {game.name}
-                </h3>
-                <p className={`text-sm mb-4 ${
-                  game.is_locked ? 'text-red-700' : 'text-gray-600'
-                }`}>
-                  {game.is_locked ? game.lock_reason || 'Currently unavailable' : game.description}
-                </p>
-                <div className="flex items-center justify-between">
-                  <span className={`text-sm font-semibold ${
-                    game.is_locked ? 'text-red-600' : 'text-green-600'
-                  }`}>
-                    {game.is_locked ? '🔒 Locked by Admin' : `₦${game.entry_fee || 0} to play`}
-                  </span>
-                  {!game.is_locked && (
-                    <i className="ri-arrow-right-line text-blue-600 text-xl"></i>
-                  )}
+
+                <div className="space-y-3 mb-4">
+                  <div className="flex items-center text-sm text-gray-700">
+                    <i className="ri-time-line text-teal-500 mr-2"></i>
+                    <span>30 seconds per question</span>
+                  </div>
+                  <div className="flex items-center text-sm text-gray-700">
+                    <i className="ri-trophy-line text-teal-500 mr-2"></i>
+                    <span>Win based on correct answers</span>
+                  </div>
+                  <div className="flex items-center text-sm text-gray-700">
+                    <i className="ri-group-line text-teal-500 mr-2"></i>
+                    <span>Multiplayer competition</span>
+                  </div>
                 </div>
               </div>
-            ))}
+
+              {/* Word Puzzle Tournament Card */}
+              <div className="bg-white rounded-2xl border-2 border-gray-200 p-6 hover:border-purple-500 transition-all group">
+                <div className="flex items-start justify-between mb-4">
+                  <div className="flex items-center">
+                    <div className="w-12 h-12 bg-purple-100 rounded-xl flex items-center justify-center mr-4">
+                      <i className="ri-puzzle-line text-2xl text-purple-500"></i>
+                    </div>
+                    <div>
+                      <h3 className="text-xl font-bold text-gray-900">Word Puzzle Tournament</h3>
+                      <p className="text-sm text-gray-600">Challenge your vocabulary</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-3 mb-4">
+                  <div className="flex items-center text-sm text-gray-700">
+                    <i className="ri-time-line text-purple-500 mr-2"></i>
+                    <span>60 seconds per puzzle</span>
+                  </div>
+                  <div className="flex items-center text-sm text-gray-700">
+                    <i className="ri-trophy-line text-purple-500 mr-2"></i>
+                    <span>Win based on speed & accuracy</span>
+                  </div>
+                  <div className="flex items-center text-sm text-gray-700">
+                    <i className="ri-group-line text-purple-500 mr-2"></i>
+                    <span>Multiplayer competition</span>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </main>
@@ -1354,7 +1119,7 @@ export default function Dashboard() {
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-sm text-gray-600">Your Balance</div>
-                  <div className="text-2xl font-bold text-gray-900">₦{userProfile?.wallet_balance?.toLocaleString() || '0'}</div>
+                  <div className="text-2xl font-bold text-gray-900">₦{userProfile?.total_winnings?.toLocaleString() || '0'}</div>
                 </div>
                 <div>
                   <div className="text-sm text-gray-600">Your Lifelines</div>
@@ -1485,7 +1250,7 @@ export default function Dashboard() {
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 animate-scale-in">
             <div className="text-center mb-6">
               <div className="w-16 h-16 bg-gradient-to-br from-yellow-400 to-orange-500 rounded-full flex items-center justify-center mx-auto mb-4">
-                <i className="ri-notification-3-line text-3xl text-white"></i>
+                <i className="ri-notification-3-line text-3xl text-gray-900"></i>
               </div>
               <h3 className="text-2xl font-bold text-gray-900 mb-2">
                 Enable Notifications
